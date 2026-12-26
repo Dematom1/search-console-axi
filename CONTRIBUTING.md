@@ -7,7 +7,7 @@ Thanks for helping improve search-console-axi.
 - Keep default output compact and represent unavailable data honestly.
 - Indexing API writes must remain preview-first and require explicit `--confirm`; never run confirmed writes against live Google during development or tests.
 
-Pull requests must use a conventional commit title, go through no-mistakes, and pass required checks. Classify changes against the existing behavior:
+Pull requests must use a conventional commit title and pass required checks. Classify changes against the existing behavior:
 
 - **restore** restores documented or established behavior.
 - **opt-in** adds behavior users explicitly enable without changing defaults.
