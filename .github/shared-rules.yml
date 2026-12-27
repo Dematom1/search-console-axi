@@ -1,0 +1,12 @@
+# Settings for .github/workflows/shared-rules.yml. The rules and keys are described in
+# shared-rules/README.md of Dematom1/oss-workflows.
+
+# A test file is covered when a workflow runs the command beside it. `npm test` builds
+# the package and runs every test file under test/ with node --test; the ci workflow runs it.
+test_commands:
+  - run: npm test
+    files: ["test/**/*.test.js"]
+
+# The package ships the whole bin folder (files: dist/bin). bin/search-console-axi.ts is the
+# package's bin command; the other files there are shipped with it, and no file outside bin/ imports them.
+entry_files: ["bin/*.ts"]
