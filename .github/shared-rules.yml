@@ -7,6 +7,7 @@ test_commands:
   - run: npm test
     files: ["test/**/*.test.js"]
 
-# The package ships the whole bin folder (files: dist/bin). bin/search-console-axi.ts is the
-# package's bin command; the other files there are shipped with it, and no file outside bin/ imports them.
-entry_files: ["bin/*.ts"]
+# The package's bin command, built from bin/search-console-axi.ts and run through the
+# bin field of package.json. bin/auth.ts, bin/indexing.ts and bin/setup-check.ts are not
+# listed: nothing in package.json, the README, the skill, the workflows or the tests runs them.
+entry_files: ["bin/search-console-axi.ts"]
