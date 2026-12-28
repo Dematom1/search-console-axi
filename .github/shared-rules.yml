@@ -8,6 +8,5 @@ test_commands:
     files: ["test/**/*.test.js"]
 
 # The package's bin command, built from bin/search-console-axi.ts and run through the
-# bin field of package.json. bin/auth.ts, bin/indexing.ts and bin/setup-check.ts are not
-# listed: nothing in package.json, the README, the skill, the workflows or the tests runs them.
+# bin field of package.json.
 entry_files: ["bin/search-console-axi.ts"]
