@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -58,16 +58,25 @@ const evaluate = (condition, context) =>
 
 const gateStep = weekly.jobs.gate.steps.find((step) => step.id === "gate");
 
-function gate(ref) {
+// day, when given, is the stand-in clock's day of the month, as date +%d prints it.
+function gate(ref, { event, day } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "release-gate-"));
   const output = join(scratch, "output");
   try {
+    let path = process.env.PATH;
+    if (day !== undefined) {
+      const bin = join(scratch, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "date"), `#!/bin/sh\necho ${day}\n`, { mode: 0o755 });
+      path = `${bin}:${path}`;
+    }
     execFileSync("bash", ["--noprofile", "--norc", "-e", "-c", gateStep.run], {
       env: {
-        PATH: process.env.PATH,
+        PATH: path,
         HOME: scratch,
         GITHUB_REF: ref,
         GITHUB_OUTPUT: output,
+        ...(event === undefined ? {} : { GITHUB_EVENT_NAME: event }),
       },
     });
     return readFileSync(output, "utf8").match(/^run=(.*)$/m)[1];
@@ -107,6 +116,16 @@ test("only main reaches a release merge job, and only a real merge the keyed one
     ["preview", "refs/heads/main", "workflow_dispatch", true],
     ["release", "refs/heads/main", "workflow_dispatch", false],
   ]);
+});
+
+test("a scheduled merge runs only in the first week of the month, a manual one any day", () => {
+  // Intent: the monthly release cadence approved in SCR-160 question 2. Every day
+  // of the month is checked, so the base-10 read of days 08 and 09 is covered too.
+  for (let day = 1; day <= 31; day++) {
+    const label = String(day).padStart(2, "0");
+    assert.equal(gate("refs/heads/main", { event: "schedule", day: label }), day <= 7 ? "true" : "false", label);
+    assert.equal(gate("refs/heads/main", { event: "workflow_dispatch", day: label }), "true", label);
+  }
 });
 
 test("the weekly merge keeps its schedule, safe default and one-at-a-time queue", () => {

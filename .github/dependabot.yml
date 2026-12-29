@@ -1,0 +1,37 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      # The PR title check requires a conventional commit title. Runtime
+      # dependencies are pinned exactly, so users only get a fix through a
+      # release: `fix` makes release-please cut a patch for them, while
+      # development dependencies stay `chore` and release nothing.
+      prefix: fix
+      prefix-development: chore
+      include: scope
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+    # Major updates are not grouped and never auto-merge: each arrives as its
+    # own pull request and waits for review. google-auth-library is the one
+    # whose major would change the Search Console auth path, so it gets that
+    # review before merge, like every other major.
+    ignore:
+      # gh-axi, the model these tools follow, stays on TOON 2.x, so a major
+      # would change the output encoding agents read. Minor and patch still flow.
+      - dependency-name: "@toon-format/toon"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]

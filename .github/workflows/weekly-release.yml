@@ -1,7 +1,9 @@
-name: Weekly release merge
+name: Release merge
 
 on:
   schedule:
+    # GitHub cron has no "first Monday": a day-of-month range plus a weekday is
+    # an OR, so this fires every Monday and the gate keeps only the first one.
     - cron: "0 8 * * 1" # Monday 08:00 UTC; GitHub may delay scheduled runs.
   workflow_dispatch:
     inputs:
@@ -27,7 +29,15 @@ jobs:
       - id: gate
         run: |
           if [[ $GITHUB_REF == refs/heads/main ]]; then
-            echo 'run=true' >> "$GITHUB_OUTPUT"
+            # The first Monday of a month falls on days 1 to 7. A scheduled run
+            # later in the month waits; a manual run merges whenever it is started.
+            day=$(date -u +%d)
+            if [[ $GITHUB_EVENT_NAME == schedule ]] && (( 10#$day > 7 )); then
+              echo "Day $day is past the first week of the month; nothing to merge."
+              echo 'run=false' >> "$GITHUB_OUTPUT"
+            else
+              echo 'run=true' >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "Releases merge only from main, not $GITHUB_REF."
             echo 'run=false' >> "$GITHUB_OUTPUT"
@@ -65,7 +75,7 @@ jobs:
       # With neither owner nor repositories set, the token covers this repository
       # only, including on a schedule event.
       - name: Mint release App token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: actions/create-github-app-token@0f859bf9e69e887678d5bbfbee594437cb440ffe # v2.1.4
         id: app
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
