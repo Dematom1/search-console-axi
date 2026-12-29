@@ -2,6 +2,7 @@ import { GoogleAuth, JWT, UserRefreshClient, type AuthClient, type GoogleAuthOpt
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
 import { runSetupCheck, setupGuide, type SetupCheck } from "./setup-check.js";
+import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -12,7 +13,11 @@ import { resolveSite, validateSite } from "./site.js";
 const SCOPES = ["https://www.googleapis.com/auth/webmasters.readonly"];
 const NO_ADC_MESSAGE = "Could not load the default credentials";
 const NO_CREDENTIALS_GUIDANCE =
-  "No service-account key or user ADC is configured. Load the key JSON into SEARCH_CONSOLE_AXI_SA_KEY or configure your own Desktop OAuth client.";
+  "No service-account key or user ADC is configured. Set SEARCH_CONSOLE_AXI_SA_KEY, SEARCH_CONSOLE_AXI_SA_KEY_FILE or SEARCH_CONSOLE_AXI_SA_KEY_COMMAND, or configure your own Desktop OAuth client.";
+// Long enough to approve a password-manager prompt, short enough that an agent is not left hanging.
+const COMMAND_TIMEOUT_MS = 30_000;
+// A service-account key is a few KiB; the cap stops a wrong command from filling memory.
+const COMMAND_OUTPUT_LIMIT = 64 * 1024;
 const QUOTA_PROJECT_APIS = "Enable the Google Search Console API in the quota project.";
 const configDir = () =>
   process.env["XDG_CONFIG_HOME"]
@@ -36,7 +41,11 @@ type Config = { serviceAccountPath?: string; quotaProjectId?: string; defaultSit
 type JsonFailure = "read" | "parse" | "shape";
 type JsonFailureHandler = (failure: JsonFailure, error: unknown) => Error;
 type AuthConfigErrorKind =
-  "missing-credentials" | "invalid-service-account" | "invalid-credential-file" | "invalid-credentials-path";
+  | "missing-credentials"
+  | "invalid-service-account"
+  | "invalid-credential-file"
+  | "invalid-credentials-path"
+  | "failed-credential-command";
 class AuthConfigError extends AxiError {
   constructor(
     readonly kind: AuthConfigErrorKind,
@@ -52,7 +61,9 @@ class AuthConfigError extends AxiError {
           ? NO_CREDENTIALS_GUIDANCE
           : kind === "invalid-credentials-path"
             ? "Check that the credential file exists and is readable"
-            : "Provide valid authorized_user or service_account JSON credentials",
+            : kind === "failed-credential-command"
+              ? "Run the command in your own shell to see why; it must print the key JSON to stdout and exit 0. Its output is never shown here."
+              : "Provide valid authorized_user or service_account JSON credentials",
       ],
     );
   }
@@ -78,11 +89,22 @@ type CredentialFile =
     });
 type CredentialKind = "authorized_user" | "service_account";
 type AuthFactory = (options: GoogleAuthOptions) => Pick<GoogleAuth, "getApplicationDefault">;
-type ProviderOptions = { quotaProject?: string; authFactory?: AuthFactory; scopes?: string[] };
+type ProviderOptions = {
+  quotaProject?: string;
+  authFactory?: AuthFactory;
+  scopes?: string[];
+  commandTimeoutMs?: number;
+};
 export type AuthProvider = {
   client: AuthClient;
   type: CredentialKind;
-  source: "SEARCH_CONSOLE_AXI_SA_KEY" | "GOOGLE_APPLICATION_CREDENTIALS" | "service-account-path" | "ADC";
+  source:
+    | "SEARCH_CONSOLE_AXI_SA_KEY"
+    | "SEARCH_CONSOLE_AXI_SA_KEY_FILE"
+    | "SEARCH_CONSOLE_AXI_SA_KEY_COMMAND"
+    | "GOOGLE_APPLICATION_CREDENTIALS"
+    | "service-account-path"
+    | "ADC";
   email?: string;
   quotaProjectId?: string;
   projectId?: string;
@@ -197,6 +219,75 @@ function readServiceAccount(path: string, source: string): ServiceAccount {
   return data;
 }
 
+// Messages here name only the variable: its value, and anything the command prints, may be secret.
+function parseKey(text: string, source: string): ServiceAccount {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new AuthConfigError("invalid-service-account", `${source} must contain valid service-account JSON`);
+  }
+  if (!isServiceAccountFile(value))
+    throw new AuthConfigError(
+      "invalid-service-account",
+      `${source} does not contain a valid Google service-account key`,
+    );
+  return value;
+}
+
+function readKeyFile(path: string): ServiceAccount {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    // Not the path: a key pasted into this variable by mistake would be echoed back.
+    throw new AuthConfigError(
+      "invalid-credentials-path",
+      "The file named by SEARCH_CONSOLE_AXI_SA_KEY_FILE is unreadable; check that the file exists and is readable",
+    );
+  }
+  return parseKey(text, "The file named by SEARCH_CONSOLE_AXI_SA_KEY_FILE");
+}
+
+// stderr is dropped because a secret tool can print what it was asked for there.
+function execCredentialCommand(command: string, timeoutMs: number): Promise<string> {
+  return new Promise((done, reject) => {
+    const failure = (reason: string) =>
+      new AuthConfigError("failed-credential-command", `SEARCH_CONSOLE_AXI_SA_KEY_COMMAND ${reason}`);
+    const child = spawn("/bin/sh", ["-c", command], { stdio: ["ignore", "pipe", "ignore"] });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const abort = (reason: string) => {
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      // A grandchild can outlive the shell and hold the pipe open, which would keep this process running.
+      child.stdout.destroy();
+      reject(failure(reason));
+    };
+    const timer = setTimeout(() => abort(`did not finish within ${timeoutMs / 1000} seconds`), timeoutMs);
+    child.on("error", () => abort("could not be started"));
+    child.stdout.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > COMMAND_OUTPUT_LIMIT) abort("printed more than 64 KiB");
+      else chunks.push(chunk);
+    });
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      if (status === 0) done(Buffer.concat(chunks).toString("utf8"));
+      else reject(failure(status === null ? "was stopped by a signal" : `exited with status ${status}`));
+    });
+  });
+}
+
+// The home view reads credentials again after a failure; a password manager must not prompt twice.
+const commandResults = new Map<string, Promise<string>>();
+
+function runCredentialCommand(command: string, timeoutMs: number): Promise<string> {
+  const result = commandResults.get(command) ?? execCredentialCommand(command, timeoutMs);
+  commandResults.set(command, result);
+  return result;
+}
+
 export function savedDefaultSite(): string | undefined {
   return readConfig().defaultSite;
 }
@@ -208,26 +299,25 @@ export function saveDefaultSite(site: string): void {
 export async function getAuthClient(options: ProviderOptions = {}): Promise<AuthProvider> {
   const config = readConfig();
   const serviceAccountJson = process.env["SEARCH_CONSOLE_AXI_SA_KEY"];
+  const keyFile = process.env["SEARCH_CONSOLE_AXI_SA_KEY_FILE"];
+  const keyCommand = process.env["SEARCH_CONSOLE_AXI_SA_KEY_COMMAND"];
   const credentialsPath =
     process.env["GOOGLE_APPLICATION_CREDENTIALS"] ?? process.env["google_application_credentials"];
   const configuredPath = config.serviceAccountPath;
   let fileCredentials: CredentialFile | undefined;
+  let ownSource: AuthProvider["source"] | undefined;
   if (serviceAccountJson !== undefined) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(serviceAccountJson);
-    } catch {
-      throw new AuthConfigError(
-        "invalid-service-account",
-        "SEARCH_CONSOLE_AXI_SA_KEY must contain valid service-account JSON",
-      );
-    }
-    if (!isServiceAccountFile(parsed))
-      throw new AuthConfigError(
-        "invalid-service-account",
-        "SEARCH_CONSOLE_AXI_SA_KEY does not contain a valid Google service-account key",
-      );
-    fileCredentials = parsed;
+    ownSource = "SEARCH_CONSOLE_AXI_SA_KEY";
+    fileCredentials = parseKey(serviceAccountJson, ownSource);
+  } else if (keyFile !== undefined) {
+    ownSource = "SEARCH_CONSOLE_AXI_SA_KEY_FILE";
+    if (!keyFile) throw new AuthConfigError("invalid-credentials-path", `${ownSource} must not be empty`);
+    fileCredentials = readKeyFile(keyFile);
+  } else if (keyCommand !== undefined) {
+    ownSource = "SEARCH_CONSOLE_AXI_SA_KEY_COMMAND";
+    if (!keyCommand.trim()) throw new AuthConfigError("failed-credential-command", `${ownSource} must not be empty`);
+    const output = await runCredentialCommand(keyCommand, options.commandTimeoutMs ?? COMMAND_TIMEOUT_MS);
+    fileCredentials = parseKey(output, "The output of SEARCH_CONSOLE_AXI_SA_KEY_COMMAND");
   } else if (credentialsPath === undefined && configuredPath) {
     fileCredentials = readServiceAccount(configuredPath, "Configured service-account key file");
   } else {
@@ -260,13 +350,7 @@ export async function getAuthClient(options: ProviderOptions = {}): Promise<Auth
     }
   }
   const source =
-    serviceAccountJson !== undefined
-      ? "SEARCH_CONSOLE_AXI_SA_KEY"
-      : credentialsPath
-        ? "GOOGLE_APPLICATION_CREDENTIALS"
-        : configuredPath
-          ? "service-account-path"
-          : "ADC";
+    ownSource ?? (credentialsPath ? "GOOGLE_APPLICATION_CREDENTIALS" : configuredPath ? "service-account-path" : "ADC");
   const quotaOverride = options.quotaProject ?? process.env["GOOGLE_CLOUD_QUOTA_PROJECT"] ?? config.quotaProjectId;
   if (fileCredentials) {
     const credential =

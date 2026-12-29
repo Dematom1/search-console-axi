@@ -3,7 +3,8 @@ export const setupGuide = [
   { step: 2, instruction: "Create a service account; it needs no project-level IAM roles." },
   {
     step: 3,
-    instruction: "Load its JSON key from your secret manager into SEARCH_CONSOLE_AXI_SA_KEY. Never commit the key.",
+    instruction:
+      "Set SEARCH_CONSOLE_AXI_SA_KEY_COMMAND to a command that prints its JSON key from your secret manager, SEARCH_CONSOLE_AXI_SA_KEY_FILE to a key file, or SEARCH_CONSOLE_AXI_SA_KEY to the JSON itself. Never commit the key.",
   },
   {
     step: 4,
