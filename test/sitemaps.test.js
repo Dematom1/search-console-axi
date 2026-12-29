@@ -286,6 +286,7 @@ test("read-only ADC fails clearly without scope widening or retries; errors are 
     [403, "forbidden", /access denied/],
     [404, "notFound", /not found/],
     [429, "rateLimitExceeded", /quota exceeded/],
+    [403, "BILLING_DISABLED", /over billing/],
     [500, "backendError", /request failed/],
   ]) {
     const result = run(

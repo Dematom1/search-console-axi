@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { setTimeout } from "node:timers/promises";
 import { AxiError } from "axi-sdk-js";
 import { openCoverageState, readJson as load, saveJson as save } from "./coverage-state.js";
+import { requestFailure } from "./setup-check.js";
 import { matchesSite } from "./site.js";
 
 // Official per-property URL Inspection limits: 2,000/day, 600/minute.
@@ -76,17 +77,6 @@ function parseLedger(value: unknown): Ledger {
   )
     throw new Error("Invalid ledger");
   return { attempts: ledger.attempts, blockedUntil: ledger.blockedUntil };
-}
-
-export function isQuotaError(error: unknown): boolean {
-  if (!error || typeof error !== "object" || !("response" in error)) return false;
-  if (!error.response || typeof error.response !== "object") return false;
-  const response = record(error.response);
-  if (response.status === 429) return true;
-  if (response.status !== 403) return false;
-  return /quotaExceeded|dailyLimitExceeded|rateLimitExceeded|userRateLimitExceeded|RESOURCE_EXHAUSTED|RATE_LIMIT_EXCEEDED|QUOTA_EXCEEDED/.test(
-    JSON.stringify(response.data),
-  );
 }
 
 export async function collectCoverage(options: {
@@ -162,7 +152,7 @@ export async function collectCoverage(options: {
         lastRequestAt = monotonicNow();
         result = await options.inspect(url);
       } catch (error) {
-        if (isQuotaError(error)) {
+        if (requestFailure(error).kind === "throttled") {
           ledger.blockedUntil = now() + DAY;
           await save(paths.ledger, ledger);
           stop = "api_quota";

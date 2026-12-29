@@ -38,7 +38,15 @@ globalThis.fetch = async (input, init = {}) => {
     const entry = responseIndex === undefined || responseIndex < 0 ? undefined : scenario.responses[responseIndex];
     if (entry?.once) usedOnce.add(responseIndex);
     if (target.hostname === "oauth2.googleapis.com")
-      return Response.json(scenario.token ?? { access_token: "fake-token", expires_in: 3600, token_type: "Bearer" });
+      return Response.json(scenario.token ?? { access_token: "fake-token", expires_in: 3600, token_type: "Bearer" }, {
+        status: scenario.token_status ?? 200,
+      });
+    // node-fetch rejects a failed connection with an error of this shape.
+    if (entry?.network_error)
+      throw Object.assign(new Error(`request to ${url} failed, reason: ${entry.network_error}`), {
+        type: "system",
+        code: entry.network_error,
+      });
     if (!entry) throw new Error(`No fake response for ${method} ${url}`);
     return new Response(entry.raw ?? JSON.stringify(entry.body ?? {}), {
       status: entry.status ?? 200,

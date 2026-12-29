@@ -3,6 +3,7 @@ import { encode } from "@toon-format/toon";
 import { getAuthClient } from "../auth.js";
 import { parseArgs, usage } from "../args.js";
 import { helpText } from "../help.js";
+import { requestFailure } from "../setup-check.js";
 import { resolveSite, validateSite } from "../site.js";
 
 const writeScope = "https://www.googleapis.com/auth/webmasters";
@@ -165,23 +166,16 @@ export async function run(args: string[]): Promise<string> {
     });
   } catch (error) {
     if (error instanceof AxiError) throw error;
-    const response = object(object(error).response);
-    const info = object(object(response.data).error);
-    const reasons = [
-      ...(Array.isArray(info.details) ? info.details : []),
-      ...(Array.isArray(info.errors) ? info.errors : []),
-    ].map((item) => object(item).reason);
+    const failure = requestFailure(error);
     const scope = writing ? writeScope : "https://www.googleapis.com/auth/webmasters.readonly";
     const message =
-      reasons.includes("ACCESS_TOKEN_SCOPE_INSUFFICIENT") || reasons.includes("insufficientPermissions")
+      failure.kind === "scope"
         ? `Credentials lack the required OAuth scope ${scope}; reauthorize user ADC explicitly. Existing refresh tokens cannot gain scopes automatically`
-        : response.status === 403
+        : failure.kind === "permission" || failure.kind === "api-disabled"
           ? `Search Console access denied; check property permissions, API enablement, and required OAuth scope ${scope}`
-          : response.status === 404
+          : failure.status === 404
             ? "Sitemap or property not found; check the exact property and sitemap URL"
-            : response.status === 429
-              ? "Search Console quota exceeded; wait before retrying"
-              : "Sitemaps authentication or API request failed; check credentials and network";
+            : failure.message;
     throw new AxiError(message, "SITEMAPS_ERROR", [
       "Run search-console-axi sitemaps --help. Writes are not retried; after an unknown outcome, use sitemaps get before resubmitting",
     ]);
