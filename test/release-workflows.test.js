@@ -24,10 +24,21 @@ const PLEASE = /^googleapis\/release-please-action@[0-9a-f]{40}$/;
 const MERGE = /^Dematom1\/argocd-axi\/\.github\/actions\/merge-release@[0-9a-f]{40}$/;
 // Actions resolves secret names without regard to case.
 const KEY_READ = /secrets\s*\.\s*RELEASE_APP_PRIVATE_KEY(?![\w-])/gi;
-const keyReads = (value) => JSON.stringify(value).match(KEY_READ)?.length ?? 0;
 // An indexed or whole-context read carries the key without spelling its name.
 const UNNAMED_READ = /(?<![\w.-])secrets(?![\w-])(?!\s*\.\s*[A-Za-z_])/i;
-const expressions = (value) => JSON.stringify(value).match(/\$\{\{.*?\}\}/g) ?? [];
+// A string literal may hold "}}", so it is consumed whole.
+const EXPRESSION = /\$\{\{((?:'(?:[^']|'')*'|\}(?!\})|[^'}])*)\}\}/g;
+
+// The code of every expression in the parsed YAML, with string literals
+// emptied: their text reads nothing.
+function expressions(value) {
+  if (typeof value === "string")
+    return [...value.matchAll(EXPRESSION)].map(([, code]) => code.replace(/'(?:[^']|'')*'/g, "''"));
+  return Object.entries(value ?? {})
+    .flat()
+    .flatMap(expressions);
+}
+const keyReads = (value) => expressions(value).join(";").match(KEY_READ)?.length ?? 0;
 
 function only(job, uses) {
   const found = job.steps.filter((step) => uses.test(step.uses));
