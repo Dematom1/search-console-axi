@@ -16,4 +16,6 @@ Run `search-console-axi coverage --sitemap <sitemap-url>` or `search-console-axi
 
 Run `search-console-axi indexing --help` for notification commands. `search-console-axi indexing publish <url> --type updated|deleted` and `search-console-axi indexing batch <file|-> --type updated|deleted` preview every URL until `--confirm`. Only pages with JobPosting or BroadcastEvent embedded in VideoObject structured data qualify. Service accounts must own the Search Console property. `search-console-axi indexing status <url>` reads notification receipt metadata, not index status. `search-console-axi indexing quota` reports readable project limits and observed requests today, with permission guidance when unavailable.
 
+For credentials, prefer `SEARCH_CONSOLE_AXI_SA_KEY_COMMAND` (a command that prints the service-account key JSON, such as a password-manager read) or `SEARCH_CONSOLE_AXI_SA_KEY_FILE` (a key file path); `SEARCH_CONSOLE_AXI_SA_KEY` holds the JSON itself. They take precedence in the order `SEARCH_CONSOLE_AXI_SA_KEY`, `_FILE`, `_COMMAND`. Never print, echo or save the key yourself. `search-console-axi setup status` shows which source is in use without showing the key.
+
 See the [README authentication guide](https://github.com/Dematom1/search-console-axi/blob/main/README.md#authentication) for credential setup and security guidance.

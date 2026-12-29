@@ -43,7 +43,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint .",
     "format:check": "prettier --check .",
-    "test": "npm run build && node --test \"test/**/*.test.js\"",
+    "test": "npm run build && env -u SEARCH_CONSOLE_AXI_SA_KEY_FILE -u SEARCH_CONSOLE_AXI_SA_KEY_COMMAND node --test \"test/**/*.test.js\"",
     "prepack": "npm run build"
   },
   "dependencies": {

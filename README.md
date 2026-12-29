@@ -29,10 +29,18 @@ The CLI validates credential JSON locally and authenticates through `google-auth
 
 1. Create or reuse a Google Cloud project and enable the Google Search Console API.
 2. Create a service account; it needs no project-level IAM roles.
-3. Load its JSON key from your secret manager into `SEARCH_CONSOLE_AXI_SA_KEY`. Never commit the key.
+3. Point the CLI at its JSON key with one of the variables below. Never commit the key.
 4. In Search Console, add the service-account email under **Settings > Users and permissions** with Restricted access.
 
-For local key files, set `GOOGLE_APPLICATION_CREDENTIALS` or run `search-console-axi setup service-account <key.json>`. Credential precedence is `SEARCH_CONSOLE_AXI_SA_KEY`, `GOOGLE_APPLICATION_CREDENTIALS` (with `google_application_credentials` as a fallback alias), the saved path configured by `search-console-axi setup service-account`, then user ADC. Credential files must contain `authorized_user` or `service_account` JSON; service-account registration and `SEARCH_CONSOLE_AXI_SA_KEY` require `service_account` JSON. To switch from a saved key to ADC, run `search-console-axi setup uninstall`; this also removes the CLI's saved quota-project setting. Set the ADC quota project with `gcloud auth application-default set-quota-project <project>` or use `GOOGLE_CLOUD_QUOTA_PROJECT`.
+| Variable                            | Holds                                                                                                           |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `SEARCH_CONSOLE_AXI_SA_KEY_COMMAND` | A command that prints the key JSON, for example `op read op://vault/item/key` or `pass show search-console/key` |
+| `SEARCH_CONSOLE_AXI_SA_KEY_FILE`    | The path of a file holding the key JSON, such as a mounted secret                                               |
+| `SEARCH_CONSOLE_AXI_SA_KEY`         | The key JSON itself                                                                                             |
+
+The command runs with `/bin/sh -c` each time the CLI needs credentials, including `setup status`. It gets no stdin, its stderr is discarded, and it must exit 0 within 30 seconds and print at most 64 KiB. The CLI keeps the key in memory only: it never prints it, passes it as an argument or writes it to disk. Errors name the variable, never its value or the command's output. Keep secrets out of the command text itself, which is visible in the process list while it runs. All three variables take service-account keys only.
+
+For local key files, you can also set `GOOGLE_APPLICATION_CREDENTIALS` or run `search-console-axi setup service-account <key.json>`. Credential precedence is `SEARCH_CONSOLE_AXI_SA_KEY`, `SEARCH_CONSOLE_AXI_SA_KEY_FILE`, `SEARCH_CONSOLE_AXI_SA_KEY_COMMAND`, `GOOGLE_APPLICATION_CREDENTIALS` (with `google_application_credentials` as a fallback alias), the saved path configured by `search-console-axi setup service-account`, then user ADC. Credential files must contain `authorized_user` or `service_account` JSON; service-account registration and the three `SEARCH_CONSOLE_AXI_SA_KEY` variables require `service_account` JSON. A variable that is set but empty or broken is an error; the CLI does not fall back to a later source. To switch from a saved key to ADC, run `search-console-axi setup uninstall`; this also removes the CLI's saved quota-project setting. Set the ADC quota project with `gcloud auth application-default set-quota-project <project>` or use `GOOGLE_CLOUD_QUOTA_PROJECT`.
 
 Run `search-console-axi setup` to check credentials and accessible sites. `search-console-axi setup status` reports local credential configuration, not API access or token validity. It includes the credential type and available account email, never credential contents. `search-console-axi setup uninstall` removes only the CLI's local configuration. Registration, saved quota-project updates, and removal re-read the configuration before reporting success.
 

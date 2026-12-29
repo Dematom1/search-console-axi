@@ -8,7 +8,7 @@ Search Console users and agents who need a safe, compact CLI for inspecting site
 
 The target scope includes Search Console performance, sitemaps, URL inspection, and Indexing API notifications for JobPosting pages and BroadcastEvent markup embedded in VideoObject only. Sitemap inspection and explicit, preview-gated submission are implemented.
 
-It runs on Linux and macOS. Implemented authentication sources are `SEARCH_CONSOLE_AXI_SA_KEY`, `GOOGLE_APPLICATION_CREDENTIALS` (including its lowercase alias), a saved service-account path, and user ADC. `_FILE` and `_COMMAND` credential sources are planned for SC-3.
+It runs on Linux and macOS. Implemented authentication sources are `SEARCH_CONSOLE_AXI_SA_KEY`, `SEARCH_CONSOLE_AXI_SA_KEY_FILE`, `SEARCH_CONSOLE_AXI_SA_KEY_COMMAND`, `GOOGLE_APPLICATION_CREDENTIALS` (including its lowercase alias), a saved service-account path, and user ADC.
 
 Indexing writes are preview-first and require `--confirm`. Each write names explicit per-URL targets. The CLI does not automatically retry writes and reports unknown outcomes so users can check `indexing status` before resubmitting.
 
