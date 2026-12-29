@@ -168,8 +168,11 @@ test("no secret from either source reaches output or disk, on success or failure
         encoding: "utf8",
         env,
         input: "https://example.com/\n",
+        // A leaked pipe would otherwise hang the suite instead of failing it.
+        timeout: 20_000,
       });
       const label = `${outcome.name}: ${args.join(" ") || "home"}`;
+      assert.equal(result.signal, null, `${label} did not exit`);
       const written = filesUnder(home).map((path) => readFileSync(path, "utf8"));
       for (const text of [result.stdout, result.stderr, ...written])
         for (const secret of [SECRET, keyLine]) assert.equal(text.includes(secret), false, label);
