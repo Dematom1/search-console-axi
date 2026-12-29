@@ -25,6 +25,9 @@ const MERGE = /^Dematom1\/argocd-axi\/\.github\/actions\/merge-release@[0-9a-f]{
 // Actions resolves secret names without regard to case.
 const KEY_READ = /secrets\s*\.\s*RELEASE_APP_PRIVATE_KEY(?![\w-])/gi;
 const keyReads = (value) => JSON.stringify(value).match(KEY_READ)?.length ?? 0;
+// An indexed or whole-context read carries the key without spelling its name.
+const UNNAMED_READ = /(?<![\w.-])secrets(?![\w-])(?!\s*\.\s*[A-Za-z_])/i;
+const expressions = (value) => JSON.stringify(value).match(/\$\{\{.*?\}\}/g) ?? [];
 
 function only(job, uses) {
   const found = job.steps.filter((step) => uses.test(step.uses));
@@ -110,6 +113,7 @@ test("the key reaches only pinned token steps of protected jobs on trusted event
   for (const [file, workflow] of workflows) {
     const { jobs, ...rest } = workflow;
     assert.equal(keyReads(rest), 0, file);
+    for (const expression of expressions(workflow)) assert.doesNotMatch(expression, UNNAMED_READ, file);
     for (const [id, job] of Object.entries(jobs)) {
       assert.notEqual(job.secrets, "inherit", `${file} ${id}`);
       const mint = (job.steps ?? []).filter((step) => MINT.test(step.uses) && keyReads(step.with["private-key"]) === 1);
