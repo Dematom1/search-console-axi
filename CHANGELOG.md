@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.5](https://github.com/Dematom1/search-console-axi/compare/search-console-axi-v0.1.4...search-console-axi-v0.1.5) (2026-12-29)
+
+
+### Features
+
+* name why a Search Console request failed ([627d4da](https://github.com/Dematom1/search-console-axi/commit/627d4da12df9b6b0988e5c6f820343ab29123579))
+* read the service-account key from a file or a command ([e158e29](https://github.com/Dematom1/search-console-axi/commit/e158e29aa7796ce8223dd3d2d9f372f966d3c7d1))
+
+
+### Bug Fixes
+
+* **deps:** bump the npm-minor-patch group with 5 updates ([#36](https://github.com/Dematom1/search-console-axi/issues/36)) ([30eaaea](https://github.com/Dematom1/search-console-axi/commit/30eaaea35085d79b3b160aef76e22ed94d4e6625))
+
 ## [0.1.4](https://github.com/Dematom1/search-console-axi/compare/search-console-axi-v0.1.3...search-console-axi-v0.1.4) (2026-11-23)
 
 
