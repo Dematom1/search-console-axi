@@ -324,7 +324,7 @@ test("Search Console command failures preserve empty-site, disabled-API, and acc
       name: "unverified-setup",
       args: ["setup", "check"],
       response: { body: { siteEntry: [{ siteUrl: "sc-domain:example.com", permissionLevel: "siteUnverifiedUser" }] } },
-      status: 0,
+      status: 1,
       expected: "No verified Search Console sites",
     },
     {
@@ -344,7 +344,7 @@ test("Search Console command failures preserve empty-site, disabled-API, and acc
           },
         },
       },
-      status: 0,
+      status: 1,
       expected: "Enable searchconsole.googleapis.com in 12345",
     },
     {
@@ -410,7 +410,7 @@ test("Search Console command failures preserve empty-site, disabled-API, and acc
       name: "denied-setup",
       args: ["setup", "check"],
       response: { status: 403, body: { error: { message: "Insufficient Permission" } } },
-      status: 0,
+      status: 1,
       expected: "Search Console access denied",
     },
     {

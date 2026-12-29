@@ -1,7 +1,7 @@
 import { GoogleAuth, JWT, UserRefreshClient, type AuthClient, type GoogleAuthOptions } from "google-auth-library";
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
-import { runSetupCheck, setupGuide } from "./setup-check.js";
+import { runSetupCheck, setupGuide, type SetupCheck } from "./setup-check.js";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -347,13 +347,13 @@ function invalidAuthOutput(message: string, type?: string): string {
   });
 }
 
-async function setupWithChecks(options: ProviderOptions): Promise<string> {
+async function setupWithChecks(options: ProviderOptions): Promise<SetupCheck> {
   try {
     const auth = await getAuthClient(options);
-    return runSetupCheck(auth);
+    return await runSetupCheck(auth);
   } catch (error) {
     if (error instanceof AuthConfigError && error.kind === "missing-credentials")
-      return setupGuideOutput([NO_CREDENTIALS_GUIDANCE]);
+      return { ready: false, output: setupGuideOutput([NO_CREDENTIALS_GUIDANCE]) };
     throw error;
   }
 }
@@ -453,7 +453,9 @@ export async function setupCommand(args: string[], providerOptions: ProviderOpti
   }
   if (action === "check") {
     if (positionals.length) fail("usage: search-console-axi setup check");
-    return setupWithChecks({ ...providerOptions, ...(quotaProject ? { quotaProject } : {}) });
+    const { ready, output } = await setupWithChecks({ ...providerOptions, ...(quotaProject ? { quotaProject } : {}) });
+    if (!ready) process.exitCode = 1;
+    return output;
   }
   if (action !== "setup")
     fail(`unknown setup action '${action}'; valid actions are setup, check, status, site, service-account, uninstall`);
@@ -463,5 +465,6 @@ export async function setupCommand(args: string[], providerOptions: ProviderOpti
     if (readConfig().quotaProjectId !== quotaProject)
       throw configError(new Error("saved quota project does not match requested value"), "verify saved");
   }
-  return setupWithChecks({ ...providerOptions, ...(quotaProject ? { quotaProject } : {}) });
+  // Setup without `check` is the first-run guide, so unfinished setup is its normal answer, not a failure.
+  return (await setupWithChecks({ ...providerOptions, ...(quotaProject ? { quotaProject } : {}) })).output;
 }

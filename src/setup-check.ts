@@ -1,5 +1,6 @@
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
+import { gaxios } from "google-auth-library";
 import type { AuthProvider } from "./auth.js";
 import { setupGuide } from "./setup-guide.js";
 import { searchDateRange } from "./period.js";
@@ -10,6 +11,15 @@ const API = "https://searchconsole.googleapis.com/webmasters/v3/sites";
 const verifiedPermissions = new Set(["siteOwner", "siteFullUser", "siteRestrictedUser"]);
 
 type Site = { siteUrl: string; permissionLevel?: string };
+
+function errorReasons(body: unknown): unknown[] {
+  const googleError = body && typeof body === "object" && "error" in body ? body.error : undefined;
+  if (!googleError || typeof googleError !== "object") return [];
+  return [
+    ...("details" in googleError && Array.isArray(googleError.details) ? googleError.details : []),
+    ...("errors" in googleError && Array.isArray(googleError.errors) ? googleError.errors : []),
+  ].flatMap((detail) => (detail && typeof detail === "object" && "reason" in detail ? [detail.reason] : []));
+}
 
 export function apiDisabledMessage(error: unknown): string | undefined {
   if (
@@ -27,12 +37,8 @@ export function apiDisabledMessage(error: unknown): string | undefined {
     return undefined;
   const googleError = body.error;
   const details = "details" in googleError && Array.isArray(googleError.details) ? googleError.details : [];
-  const legacy = "errors" in googleError && Array.isArray(googleError.errors) ? googleError.errors : [];
-  const reasons = [
-    ...details.flatMap((detail) => (detail && typeof detail === "object" && "reason" in detail ? [detail.reason] : [])),
-    ...legacy.flatMap((detail) => (detail && typeof detail === "object" && "reason" in detail ? [detail.reason] : [])),
-  ];
-  if (!reasons.some((reason) => reason === "SERVICE_DISABLED" || reason === "accessNotConfigured")) return undefined;
+  if (!errorReasons(body).some((reason) => reason === "SERVICE_DISABLED" || reason === "accessNotConfigured"))
+    return undefined;
   const metadata = details.find(
     (detail) =>
       detail &&
@@ -61,19 +67,94 @@ export function apiDisabledMessage(error: unknown): string | undefined {
   return `Enable ${api} in ${project} to use Search Console.`;
 }
 
-const ACCESS_DENIED =
-  "Search Console access denied. Add the authenticated account in Search Console Settings > Users and permissions.";
+export type FailureKind =
+  "grant" | "credentials" | "throttled" | "billing" | "api-disabled" | "scope" | "permission" | "network" | "other";
+
+// Google's own words never go in the message: they can name accounts, projects and properties.
+// The disabled-API guidance is the exception, since it must say which API and project to enable.
+export class RequestFailure extends Error {
+  constructor(
+    readonly kind: FailureKind,
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = "RequestFailure";
+  }
+}
+
+const QUOTA_REASONS =
+  /quotaExceeded|dailyLimitExceeded|rateLimitExceeded|userRateLimitExceeded|RESOURCE_EXHAUSTED|RATE_LIMIT_EXCEEDED|QUOTA_EXCEEDED/;
+
+export function requestFailure(error: unknown): RequestFailure {
+  if (error instanceof RequestFailure) return error;
+  const response = error && typeof error === "object" && "response" in error ? error.response : undefined;
+  if (!response || typeof response !== "object") {
+    // The transport wraps every connection failure in a GaxiosError without a response. Other
+    // errors without one, such as an unusable private key, happen before anything is sent.
+    return error instanceof gaxios.GaxiosError
+      ? new RequestFailure(
+          "network",
+          "Could not reach Google: the network connection failed or timed out. Check connectivity, DNS and proxy settings.",
+        )
+      : new RequestFailure("other", "Search Console API request failed. Check API access and network connectivity.");
+  }
+  const status = "status" in response && typeof response.status === "number" ? response.status : undefined;
+  const http = `(HTTP ${status ?? "unknown"})`;
+  const body = "data" in response ? response.data : undefined;
+  const reasons = errorReasons(body);
+  // The token endpoint answers with a string code in `error`, the APIs with an object.
+  const oauthError = body && typeof body === "object" && "error" in body && typeof body.error === "string";
+
+  // A billing or quota refusal is often also a 403, so both come ahead of missing permission.
+  if (status === 402 || reasons.some((reason) => typeof reason === "string" && /^billing/i.test(reason)))
+    return new RequestFailure(
+      "billing",
+      `Google refused the request over billing ${http}. Check that billing is enabled for the quota project.`,
+      status,
+    );
+  if (status === 429 || (status === 403 && QUOTA_REASONS.test(JSON.stringify(body))))
+    return new RequestFailure(
+      "throttled",
+      `Google is throttling requests: rate limit or quota exceeded ${http}. Wait before retrying.`,
+      status,
+    );
+  if (oauthError && body.error !== "invalid_grant" && status !== undefined && status >= 400 && status < 500)
+    return new RequestFailure(
+      "credentials",
+      `Google did not accept the OAuth client or key in the stored credentials ${http}. It may be wrong, disabled or deleted; run search-console-axi setup for the credential steps.`,
+      status,
+    );
+  if (status === 401 || (oauthError && body.error === "invalid_grant"))
+    return new RequestFailure(
+      "grant",
+      `Google rejected the stored sign-in ${oauthError ? "(invalid_grant)" : http}: the grant is revoked or expired. Sign in again with your OAuth client, or replace the service-account key.`,
+      status,
+    );
+  if (status === 403) {
+    const disabled = apiDisabledMessage(error);
+    if (disabled) return new RequestFailure("api-disabled", `${disabled} ${http}`, status);
+    if (reasons.includes("ACCESS_TOKEN_SCOPE_INSUFFICIENT") || reasons.includes("insufficientPermissions"))
+      return new RequestFailure(
+        "scope",
+        `Search Console access denied: the stored sign-in lacks the required OAuth scope ${http}. Sign in again with the scopes in search-console-axi setup.`,
+        status,
+      );
+    return new RequestFailure(
+      "permission",
+      `Search Console access denied ${http}. Add the authenticated account in Search Console Settings > Users and permissions.`,
+      status,
+    );
+  }
+  return new RequestFailure("other", `Search Console API request failed ${http}.`, status);
+}
 
 export async function request(auth: AuthProvider, url: string, method = "GET", data?: object): Promise<unknown> {
   try {
     const response = await auth.client.request({ url, method, ...(data ? { data } : {}) });
     return response.data;
   } catch (error) {
-    if (error instanceof Error && "response" in error && error.response && typeof error.response === "object") {
-      const response = error.response;
-      if ("status" in response && response.status === 403) error.message = apiDisabledMessage(error) ?? ACCESS_DENIED;
-    }
-    throw error;
+    throw requestFailure(error);
   }
 }
 
@@ -98,14 +179,16 @@ export async function sites(auth: AuthProvider): Promise<Site[]> {
   );
 }
 
-export async function runSetupCheck(auth: AuthProvider): Promise<string> {
+export type SetupCheck = { ready: boolean; output: string };
+
+export async function runSetupCheck(auth: AuthProvider): Promise<SetupCheck> {
   try {
     const accessible = await sites(auth);
     const reportable = accessible.filter((site) => verifiedPermissions.has(site.permissionLevel ?? ""));
     const missing = reportable.length
       ? []
       : ["No verified Search Console sites visible to this account - grant access as in step 4, or none exist."];
-    return encode({
+    const output = encode({
       auth: { type: auth.type, source: auth.source, ...(auth.email ? { account_email: auth.email } : {}) },
       setup: { status: missing.length ? "incomplete" : "ready", missing, guide: setupGuide },
       sites: accessible
@@ -113,26 +196,13 @@ export async function runSetupCheck(auth: AuthProvider): Promise<string> {
         .map(({ siteUrl, permissionLevel }) => ({ site_url: siteUrl, permission: permissionLevel ?? "" })),
       truncated: accessible.length > 100,
     });
+    return { ready: missing.length === 0, output };
   } catch (error) {
-    const status =
-      error &&
-      typeof error === "object" &&
-      "response" in error &&
-      error.response &&
-      typeof error.response === "object" &&
-      "status" in error.response
-        ? error.response.status
-        : undefined;
-    const message =
-      error instanceof Error && error.message.startsWith("Enable ")
-        ? error.message
-        : status === 403
-          ? ACCESS_DENIED
-          : "Search Console API request failed. Check API access and network connectivity.";
-    return encode({
+    const output = encode({
       auth: { type: auth.type, source: auth.source },
-      setup: { status: "incomplete", missing: [message], guide: setupGuide },
+      setup: { status: "incomplete", missing: [requestFailure(error).message], guide: setupGuide },
     });
+    return { ready: false, output };
   }
 }
 
@@ -229,13 +299,12 @@ export async function runHome(auth: AuthProvider, selection: Promise<SiteResolut
     });
   } catch (error) {
     if (error instanceof AxiError && error.code === "VALIDATION_ERROR") throw error;
-    if (!(error instanceof Error && error.message === ACCESS_DENIED)) process.exitCode = 1;
+    const failure = error instanceof RequestFailure ? error : undefined;
+    if (failure?.kind !== "permission" && failure?.kind !== "scope") process.exitCode = 1;
     return encode({
       tool: "search-console-axi",
       status: "error",
-      ...(error instanceof Error && (error.message.startsWith("Enable ") || error.message === ACCESS_DENIED)
-        ? { error: error.message }
-        : {}),
+      ...(failure ? { error: failure.message } : {}),
       help: ["Run search-console-axi setup check for access guidance."],
     });
   }
