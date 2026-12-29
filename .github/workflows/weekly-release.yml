@@ -63,19 +63,14 @@ jobs:
       group: merge-release-${{ github.repository }}
       cancel-in-progress: false
     steps:
-      # A schedule event need not carry github.event.repository, and an empty
-      # repository list would scope the token to every repository.
-      - id: repository
-        run: echo "name=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
-
+      # With neither owner nor repositories set, the token covers this repository
+      # only, including on a schedule event.
       - name: Mint release App token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         id: app
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ steps.repository.outputs.name }}
           permission-contents: write
           permission-pull-requests: write
 

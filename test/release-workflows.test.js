@@ -20,6 +20,17 @@ const workflows = new Map(
 const weekly = workflows.get("weekly-release.yml");
 const release = workflows.get("release-please.yml");
 const MINT = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
+const PLEASE = /^googleapis\/release-please-action@[0-9a-f]{40}$/;
+const MERGE = /^Dematom1\/argocd-axi\/\.github\/actions\/merge-release@[0-9a-f]{40}$/;
+// Actions resolves secret names without regard to case.
+const KEY_READ = /secrets\s*\.\s*RELEASE_APP_PRIVATE_KEY(?![\w-])/gi;
+const keyReads = (value) => JSON.stringify(value).match(KEY_READ)?.length ?? 0;
+
+function only(job, uses) {
+  const found = job.steps.filter((step) => uses.test(step.uses));
+  assert.equal(found.length, 1, String(uses));
+  return found[0];
+}
 
 // Enough of the Actions expression language for these conditions.
 const evaluate = (condition, context) =>
@@ -31,12 +42,19 @@ const evaluate = (condition, context) =>
     }),
   );
 
+const gateStep = weekly.jobs.gate.steps.find((step) => step.id === "gate");
+
 function gate(ref) {
   const scratch = mkdtempSync(join(tmpdir(), "release-gate-"));
   const output = join(scratch, "output");
   try {
-    execFileSync("bash", ["-e", "-c", weekly.jobs.gate.steps[0].run], {
-      env: { PATH: process.env.PATH, GITHUB_REF: ref, GITHUB_OUTPUT: output },
+    execFileSync("bash", ["--noprofile", "--norc", "-e", "-c", gateStep.run], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: scratch,
+        GITHUB_REF: ref,
+        GITHUB_OUTPUT: output,
+      },
     });
     return readFileSync(output, "utf8").match(/^run=(.*)$/m)[1];
   } finally {
@@ -45,6 +63,8 @@ function gate(ref) {
 }
 
 test("only main reaches a release merge job, and only a real merge the keyed one", () => {
+  assert.equal(weekly.jobs.gate.outputs.run, "${{ steps.gate.outputs.run }}");
+  for (const job of [weekly.jobs.preview, weekly.jobs.release]) assert.equal(job.needs, "gate");
   const reached = [];
   for (const ref of [
     "refs/heads/main",
@@ -88,41 +108,37 @@ test("the weekly merge keeps its schedule, safe default and one-at-a-time queue"
 test("the key reaches only pinned token steps of protected jobs on trusted events", () => {
   const readers = [];
   for (const [file, workflow] of workflows) {
-    for (const [id, job] of Object.entries(workflow.jobs)) {
+    const { jobs, ...rest } = workflow;
+    assert.equal(keyReads(rest), 0, file);
+    for (const [id, job] of Object.entries(jobs)) {
       assert.notEqual(job.secrets, "inherit", `${file} ${id}`);
-      const mint = (job.steps ?? []).filter(
-        (step) => MINT.test(step.uses) && step.with["private-key"] === "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
-      );
-      const reads = JSON.stringify(job).match(/secrets[^}]*RELEASE_APP_PRIVATE_KEY/g);
-      assert.equal(reads?.length ?? 0, mint.length, `${file} ${id}`);
+      const mint = (job.steps ?? []).filter((step) => MINT.test(step.uses) && keyReads(step.with["private-key"]) === 1);
+      assert.equal(keyReads(job), mint.length, `${file} ${id}`);
       if (!mint.length) continue;
       assert.equal(job.environment, "trusted-main-automation", `${file} ${id}`);
       for (const event of Object.keys(workflow.on)) assert.match(event, /^(push|schedule|workflow_dispatch)$/, file);
       readers.push(`${file} ${id}`);
     }
-    assert.doesNotMatch(JSON.stringify(workflow.env ?? {}), /secrets/, file);
   }
   assert.deepEqual(readers.sort(), ["release-please.yml release-please", "weekly-release.yml release"]);
 });
 
 test("each keyed job hands its own App token to the step that releases", () => {
-  const please = release.jobs["release-please"].steps;
-  assert.deepEqual(
-    please.map((step) => step.name),
-    ["Mint release App token", "Open or publish the release"],
-  );
-  assert.equal(please[1].with.token, `\${{ steps.${please[0].id}.outputs.token }}`);
-
-  const [, mint, merge] = weekly.jobs.release.steps;
-  assert.match(mint.uses, MINT);
-  assert.equal(merge.with["release-token"], `\${{ steps.${mint.id}.outputs.token }}`);
+  const keyed = [release.jobs["release-please"], weekly.jobs.release];
+  const [, merge] = [PLEASE, MERGE].map((uses, index) => {
+    const mint = only(keyed[index], MINT);
+    const user = only(keyed[index], uses);
+    assert.ok(mint.name && user.name);
+    const token = `\${{ steps.${mint.id}.outputs.token }}`;
+    assert.equal(user.with[index ? "release-token" : "token"], token);
+    return user;
+  });
   assert.equal(merge.with["dry-run"], "false");
-  const [preview] = weekly.jobs.preview.steps;
+  const preview = only(weekly.jobs.preview, MERGE);
   assert.deepEqual(Object.keys(preview.with).sort(), ["dry-run", "release-author"]);
   assert.equal(preview.with["dry-run"], "true");
   assert.equal(preview.uses, merge.uses);
-  assert.match(merge.uses, /^Dematom1\/argocd-axi\/\.github\/actions\/merge-release@[0-9a-f]{40}$/);
-  for (const step of [...please, ...weekly.jobs.release.steps]) assert.equal(step["continue-on-error"], undefined);
+  for (const step of keyed.flatMap((job) => job.steps)) assert.equal(step["continue-on-error"], undefined);
 });
 
 test("a manual publish skips the keyed job and still builds without a key", () => {
