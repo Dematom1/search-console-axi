@@ -112,11 +112,12 @@ test("only main reaches a release merge job, and only a real merge the keyed one
 test("the weekly merge keeps its schedule, safe default and one-at-a-time queue", () => {
   assert.deepEqual(weekly.on.schedule, [{ cron: "0 8 * * 1" }]);
   assert.equal(weekly.on.workflow_dispatch.inputs["dry-run"].default, true);
-  for (const job of [weekly.jobs.preview, weekly.jobs.release])
-    assert.deepEqual(job.concurrency, {
-      group: "merge-release-${{ github.repository }}",
-      "cancel-in-progress": false,
-    });
+  assert.deepEqual(weekly.jobs.release.concurrency, {
+    group: "merge-release-${{ github.repository }}",
+    "cancel-in-progress": false,
+  });
+  // A group holds one pending run, so a preview in it would cancel a queued merge.
+  for (const scope of [weekly, weekly.jobs.gate, weekly.jobs.preview]) assert.equal(scope.concurrency, undefined);
 });
 
 test("the key reaches only pinned token steps of protected jobs on trusted events", () => {

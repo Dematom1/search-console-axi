@@ -34,15 +34,14 @@ jobs:
           fi
 
   # A dry run reads with the job's own read-only token: no Environment, no key.
+  # It stays out of the merge queue: a group holds one pending run, so a queued
+  # preview would cancel a real merge waiting there.
   preview:
     needs: gate
     if: >-
       needs.gate.outputs.run == 'true' && github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' && inputs.dry-run
     runs-on: ubuntu-latest
-    concurrency:
-      group: merge-release-${{ github.repository }}
-      cancel-in-progress: false
     steps:
       - uses: Dematom1/argocd-axi/.github/actions/merge-release@0f44195afc659da991ef069c745cb8b5ad9dc4fa
         with:
